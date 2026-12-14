@@ -1,0 +1,4 @@
+-------------------------------------------------------------------------------
+Test set: consistency.structure.StructuralCheckerTest
+-------------------------------------------------------------------------------
+Tests run: 15, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 3.588 s -- in consistency.structure.StructuralCheckerTest

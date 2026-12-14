@@ -1,0 +1,8 @@
+# A needs both B and C to start within 0-3h after A ends; B and C take 4h each,
+# so whichever runs first pushes the other out of its window.
+activity A
+activity B
+activity C
+Existence[A] | |
+Response[A, B] | | | 0,3,h
+Response[A, C] | | | 0,3,h

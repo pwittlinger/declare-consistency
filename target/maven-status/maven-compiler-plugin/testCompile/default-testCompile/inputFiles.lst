@@ -1,0 +1,13 @@
+C:\Users\PWittlinger\Desktop\declare-consistency\src\test\java\consistency\assignment\ResourceAssignmentTest.java
+C:\Users\PWittlinger\Desktop\declare-consistency\src\test\java\consistency\check\ConsistencyCheckTest.java
+C:\Users\PWittlinger\Desktop\declare-consistency\src\test\java\consistency\check\EvaluatorTest.java
+C:\Users\PWittlinger\Desktop\declare-consistency\src\test\java\consistency\check\MightyPplCheckerTest.java
+C:\Users\PWittlinger\Desktop\declare-consistency\src\test\java\consistency\data\ConditionParserTest.java
+C:\Users\PWittlinger\Desktop\declare-consistency\src\test\java\consistency\declare\DeclParserTest.java
+C:\Users\PWittlinger\Desktop\declare-consistency\src\test\java\consistency\grouping\ActivationAnalysisTest.java
+C:\Users\PWittlinger\Desktop\declare-consistency\src\test\java\consistency\grouping\DataClassesTest.java
+C:\Users\PWittlinger\Desktop\declare-consistency\src\test\java\consistency\grouping\RuleSetTest.java
+C:\Users\PWittlinger\Desktop\declare-consistency\src\test\java\consistency\MainTest.java
+C:\Users\PWittlinger\Desktop\declare-consistency\src\test\java\consistency\mitl\export\MightyPplWriterTest.java
+C:\Users\PWittlinger\Desktop\declare-consistency\src\test\java\consistency\structure\StructuralCheckerTest.java
+C:\Users\PWittlinger\Desktop\declare-consistency\src\test\java\consistency\translation\MitlTranslatorTest.java

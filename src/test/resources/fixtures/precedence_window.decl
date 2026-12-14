@@ -1,0 +1,6 @@
+# B must start 2-5h after the end of an earlier A; A runs on R0 (2h) or R1 (6h).
+# Combined with Existence of B inside [0,6]: only A on R0 at 0 (ends 2) lets B start at 4..6.
+activity A
+activity B
+Existence[B] | | 0,6,h
+Precedence[A, B] | | | 2,5,h

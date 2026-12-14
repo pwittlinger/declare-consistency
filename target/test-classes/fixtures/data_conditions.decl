@@ -1,0 +1,15 @@
+activity ActivityA
+bind ActivityA: integer, categorical
+activity ActivityB
+bind ActivityB: integer
+activity ActivityC
+activity ActivityD
+bind ActivityD: categorical
+integer: integer between 0 and 100
+categorical: c1, c2, c3
+Existence[ActivityA] | |
+Response[ActivityA, ActivityB] |A.integer > 50 |T.integer > 10 |0,5,h
+Not Response[ActivityA, ActivityC] |A.integer <= 50 | |
+Chain Response[ActivityA, ActivityD] |A.categorical is c1 | |
+Response[ActivityB, ActivityC] |A.integer > 5 | |1,2,h
+Precedence[ActivityD, ActivityB] |A.integer < 3 | |

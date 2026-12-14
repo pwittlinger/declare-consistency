@@ -1,0 +1,4 @@
+activity A
+activity B
+Init[B] | |
+Precedence[A, B] | | | 2,5,h

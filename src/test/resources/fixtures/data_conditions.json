@@ -1,0 +1,6 @@
+[
+  {"task": "ActivityA", "resource": "R0", "duration": 2},
+  {"task": "ActivityB", "resource": "R0", "duration": 3},
+  {"task": "ActivityC", "resource": "R1", "duration": 1},
+  {"task": "ActivityD", "resource": "R1", "duration": 1}
+]

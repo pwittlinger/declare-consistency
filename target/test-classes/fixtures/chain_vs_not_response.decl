@@ -1,0 +1,5 @@
+activity A
+activity B
+Existence[A] | |
+Chain Response[A, B] | | | 2,5,h
+Not Response[A, B] | | | 0,10,h

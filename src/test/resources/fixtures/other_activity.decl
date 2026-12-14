@@ -1,0 +1,9 @@
+# A needs a later B, but not right after it: only an activity that no constraint mentions (C or D)
+# can go in between.
+activity A
+activity B
+activity C
+activity D
+Existence[A] | |
+Response[A, B] | | |
+Not Chain Response[A, B] | | |

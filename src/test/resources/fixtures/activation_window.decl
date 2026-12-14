@@ -1,0 +1,9 @@
+# A at absolute time <= 100 needs a B, but B is absent; C must exist.
+# Consistent only because A may start after 100h (activation window), e.g. C first, then A.
+activity A
+activity B
+activity C
+Existence[A] | | 
+Existence[C] | |
+Absence[B] | |
+Response[A, B] | | | A,0,100,h/B,0,5,h
