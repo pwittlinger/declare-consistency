@@ -5,8 +5,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 /** The command line (with the in-process Z3 back-end where a test needs one). */
 class MainTest {
@@ -61,6 +64,42 @@ class MainTest {
     assertTrue(r.out().contains("(D_R1 stands for every activity that no constraint mentions (C, D), as no rule "
         + "tells them apart; this one has the shortest duration)"), r.out());
     assertTrue(r.out().contains("Result: CONSISTENT (witness of length 3)"), r.out());
+  }
+
+  @Test
+  void petriNetIsCheckedAsWell() {
+    Run r = run("-d", "input/declare/a20g6_7_timed_parsed.decl", "-a", "input/assignments/a20g6_resource_3.json",
+        "-p", "input/petrinet/a20g6.pnml", "-q");
+    assertEquals(0, r.exitCode(), r.err());
+    assertTrue(r.out().contains("Result (DECLARE model): CONSISTENT (witness of length 1)"), r.out());
+    assertTrue(r.out().contains("Result (with the Petri net): CONSISTENT (witness of length 10; 12 events once each gap"
+        + " is spelled out)"), r.out());
+  }
+
+  @Test
+  void theNetCanMakeAConsistentModelInconsistent(@TempDir Path dir) throws Exception {
+    Path formula = dir.resolve("f.mitl");
+    Run r = run("-d", FIXTURES + "net_chain.decl", "-a", FIXTURES + "net_chain.json", "-p", FIXTURES + "net_chain.pnml",
+        "-q", "--emit-mightyppl", formula.toString());
+    assertEquals(4, r.exitCode(), r.err());
+    assertTrue(r.out().contains("Result (DECLARE model): CONSISTENT"), r.out());
+    assertTrue(r.out().contains("Result (with the Petri net): INCONSISTENT (structural conflict with the Petri net,"
+        + " line 5"), r.out());
+    assertFalse(Files.readString(formula).contains("net_state"));
+    assertTrue(Files.readString(dir.resolve("f-net.mitl")).contains("net_state_0"));
+
+    Run structural = run("-d", FIXTURES + "net_chain.decl", "-p", FIXTURES + "net_chain.pnml", "--structural", "-q");
+    assertEquals(4, structural.exitCode(), structural.err());
+    assertTrue(structural.out().contains("Result (DECLARE model): STRUCTURALLY CONSISTENT (e.g. A, C)"), structural.out());
+    assertTrue(structural.out().contains("Result (with the Petri net): STRUCTURALLY INCONSISTENT (conflict: line 5 with"
+        + " the Petri net)"), structural.out());
+  }
+
+  @Test
+  void everyActivityOfTheNetNeedsADuration() {
+    Run r = run("-d", FIXTURES + "net_chain.decl", "-a", FIXTURES + "ab.json", "-p", FIXTURES + "net_chain.pnml");
+    assertEquals(2, r.exitCode());
+    assertTrue(r.err().contains("Activity H of the Petri net has no resource/duration in the assignment"), r.err());
   }
 
   @Test

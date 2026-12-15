@@ -10,6 +10,12 @@ java -jar target/declare-consistency.jar \
   --declare input/declare/a20g6_7_timed_parsed.decl \
   --assignment input/assignments/a20g6_resource_3.json
 
+# the model alone, and the model together with a Petri net
+java -jar target/declare-consistency.jar \
+  --declare input/declare/a20g6_7_timed_parsed.decl \
+  --assignment input/assignments/a20g6_resource_3.json \
+  --petri-net input/petrinet/a20g6.pnml
+
 # structural (untimed) consistency only, no assignment needed
 java -jar target/declare-consistency.jar --declare model.decl --structural
 ```
@@ -18,14 +24,15 @@ java -jar target/declare-consistency.jar --declare model.decl --structural
 |---|---|
 | `-d, --declare <file>` | DECLARE model (`.decl`); a leading `@` is accepted |
 | `-a, --assignment <file>` | resource assignment (`.json`); not needed with `--structural` |
+| `-p, --petri-net <file>` | Petri net (`.pnml`): also check the model [together with the net](#petri-net) |
 | `-s, --structural` | only check [structural consistency](#structural-consistency) |
 | `--max-nodes <n>` | BDD nodes a structural search may use before it gives up (default 4000000) |
 | `-b, --backend <z3\|mightyppl\|both>` | checker back-end (default `z3`) |
-| `-k, --max-length <n>` | longest trace the bounded Z3 checker tries (default 15) |
+| `-k, --max-length <n>` | longest trace the bounded Z3 checker tries (default 15; with a net, a [gap](#petri-net) counts as one event) |
 | `--timeout <ms>` | Z3 timeout per trace length |
 | `--mightyppl-cmd <cmd>` | how to run MightyPPL (default `$MIGHTYPPL_CMD`, else `mitppl`), see below |
 | `--mightyppl-timeout <s>` | MightyPPL timeout |
-| `--emit-mightyppl <file>` | keep the formula file given to MightyPPL |
+| `--emit-mightyppl <file>` | keep the formula file given to MightyPPL (with a net, the formula with the net goes to `<name>-net.<ext>`) |
 | `--ignore-activation-windows` | drop the absolute activation windows (and unary windows) |
 | `--non-empty` | do not accept the empty trace as a witness |
 | `--emit-mitl <file>` | write the MITL specification to a file |
@@ -33,7 +40,10 @@ java -jar target/declare-consistency.jar --declare model.decl --structural
 
 Exit code: `0` consistent, `1` inconsistent / no trace found within the bound / unknown, `2` input
 error, `3` the two back-ends contradict each other. With `--structural`: `0` structurally
-consistent, `1` structurally inconsistent / unknown.
+consistent, `1` structurally inconsistent / unknown. With `--petri-net` there are two results,
+`Result (DECLARE model)` and `Result (with the Petri net)`; the exit code is `0` if both are
+consistent, `1` if the model alone is not, `4` if only the combination with the net is not, and `3`
+if the back-ends contradict each other on either.
 
 ## Pipeline
 
@@ -49,7 +59,10 @@ consistent, `1` structurally inconsistent / unknown.
 2. **Assignment** (`consistency.assignment`): JSON `[{task, resource, duration}]`. The validator
    reports constrained activities without a duration as an error. An activity that no constraint
    mentions and that has no duration is a warning, and it is left out. Unknown tasks are only
-   reported.
+   reported. With a Petri net, every activity of the net needs a duration (an error otherwise).
+   - **Petri net** (`consistency.petrinet`, optional): the PNML file is parsed, its reachability
+     graph is built and turned into an automaton over the constrained activities, see
+     [Petri net](#petri-net).
 3. **Group by activation** (`consistency.grouping`): every binary constraint becomes one or more
    `TimedRule`s (activation, activation condition, kind, target, target condition, windows).
    Rules with the same activation activity and an equivalent activation condition form one
@@ -64,6 +77,9 @@ consistent, `1` structurally inconsistent / unknown.
    Each activation group becomes one invariant per activation-duration class.
 6. **Check** (`consistency.check`): `ConsistencyChecker` back-ends, `Z3BoundedChecker` and
    `MightyPplChecker`.
+
+With a Petri net, steps 4–6 run twice: once for the model alone and once for the model together
+with the net.
 
 ## Semantics
 
@@ -247,6 +263,102 @@ Measured on random models with 15–30 activities:
 
 When the limit is exceeded the result is `UNKNOWN`; `--max-nodes` raises the limit.
 
+## Petri net
+
+With `--petri-net net.pnml` the tool gives two results: whether the DECLARE model alone is
+consistent, and whether the model is consistent together with the net. The net can make a
+consistent model inconsistent, for example when it puts other activities between two activities
+(`src/test/resources/fixtures/net_chain.*`):
+
+```
+net:    start --A--> p1 --H--> p2 --C--> end
+model:  Existence[A], Chain Response[A, C]
+
+Result (DECLARE model): CONSISTENT (witness of length 2)
+Result (with the Petri net): INCONSISTENT (structural conflict with the Petri net, line 5: no run of
+the net satisfies these constraints, even without their time windows)
+```
+
+### Semantics
+
+- **Runs:** a trace of the combination is a complete run of the net. It starts in the initial
+  marking and ends in a final marking. Every firing of a transition is one execution of its
+  activity, with a resource and a duration from the assignment.
+- **Sequential:** execution stays sequential, so transitions of parallel branches are interleaved.
+- **Activities of the model that are not in the net** are free: they may occur anywhere, any number
+  of times, as in the self-loops of the provided `DataPetriNet`.
+- **Activities of the net that the model does not declare** are part of the combination. No
+  constraint mentions them, but they take time, so they need a duration in the assignment.
+- **Silent transitions** (ProM's `activity="$invisible$"`, or no name) take no time and leave no
+  event. A routing transition with a name, such as `n41` in `a29g9AND.pnml`, is an ordinary
+  activity.
+- **Final markings:** from `<finalMarking>` of the places and from ProM's `<finalmarkings>`. An
+  all-zero marking (ProM writes one) is skipped. If the file names none, a run is complete when no
+  transition is enabled (with a warning).
+- **Not supported:** data of the net (variables, guards) is ignored with a warning. Arcs other than
+  normal ones are rejected. A net with more than 100,000 reachable markings is rejected, which also
+  catches unbounded nets.
+
+The result for the model alone is the check without `--petri-net`, over the model's own activities.
+
+### How the net is checked
+
+The net is not translated activity by activity. `NetAutomaton` turns its reachability graph into a
+small automaton over the activities that constraints mention:
+
+- **States:** the reachable markings that lie on a complete run.
+- **Visible steps:** a transition of an activity that some constraint mentions. Its event is one of
+  that activity's usual events (resource, data class).
+- **Gaps:** a stretch of hidden activities (in the net, mentioned by no constraint) and silent
+  transitions is one step, from a marking to each marking it can reach this way. It becomes one
+  event `gap_<d>h`, where `d` is the shortest total duration of such a stretch. No constraint tells
+  the hidden activities apart, and a longer stretch is the shortest one plus idle time, so one event
+  is enough. This is the argument used for the [unconstrained activities](#mitl-encoding).
+- **Fewer gaps:** two gaps in a row do no more than one. So a gap follows only the start or a
+  visible step, and it leads only to a marking where a visible step or the end of the run follows.
+  The exception is a model with free activities, because a free event can come between two gaps.
+- **Witnesses:** a witness spells each gap out as the hidden activities on their fastest
+  resources, back to back. The output then says, for example, `witness of length 10; 18 events once
+  each gap is spelled out`.
+
+The alphabet grows only by one event per gap duration, and traces get shorter. With
+`a29g9AND.pnml`, the witness has 10 events instead of 18, and `--max-length` counts the 10.
+
+Each back-end handles the automaton in its own way:
+
+- **Z3:** encodes the automaton directly. An integer `q_i` holds the net's state before position
+  `i`, with `q_0` the initial marking. Each position is either an edge from `q_i` to `q_{i+1}` with
+  that event, or a free event that leaves `q` unchanged. `q_n` must be final. Before unrolling, Z3
+  computes the shortest complete run of the automaton:
+  - no run at all: `INCONSISTENT`;
+  - longer than `--max-length`: no trace within the bound;
+  - otherwise the unrolling starts at that length.
+
+  The `Evaluator` re-checks every witness, including the run of the net.
+- **MightyPPL:** needs the automaton as MITL. The states are coded in `ceil(log2 n)` propositions
+  `net_state_j`; the initial marking is all false. Two invariants complete the formula:
+  - "each event moves along the net": the code of the previous position (via `Y`), this position's
+    code, and the event form one edge of the automaton;
+  - "the run ends in a final marking".
+
+  The size grows with the number of edges, not with the number of activities times markings. This
+  encoding has only been checked against the `Evaluator`, because MightyPPL itself has not been
+  run on it yet.
+- **Structural check:** the net's state is tracked explicitly next to the BDD of the rule states,
+  one reachable set per net state. Gaps are one letter, `(gap)`. A conflict is minimal *with the
+  net*: without any one of its constraints, the rest has a run of the net. An empty conflict means
+  that the net has no complete run at all. The same rules as above decide whether a structural
+  conflict carries over to the timed check. For example, `a27g7XOR` with its net is structurally
+  inconsistent because of `Absence[ActivityM]` with window `[0,100]` (line 44). With the window,
+  the timed check finds a run that starts M at 101h.
+
+The verbose output prints a summary of the automaton, both structural checks, and both MITL
+specifications. The one with the net lists the edges of the automaton.
+
+On the three sample models with their nets (18, 23 and 42 reachable markings), both checks take
+2.4–3.6 s in total with Z3, JVM start included. All six results are consistent; the structural check of `a27g7XOR`
+with its net is the one described above.
+
 ## Back-ends
 
 ### `z3`: bounded, gives witnesses
@@ -298,3 +410,4 @@ downloads CMake, the Boost headers and the ANTLR jar if they are missing. Then r
 - A dedicated treatment of chains, beyond reporting them. The MITL check already handles them.
 - Parallel execution on different resources (currently sequential).
 - Witness traces from MightyPPL (it only gives a verdict). Z3 provides them up to the bound.
+- Data of the Petri net (variables, guards). Running MightyPPL on the net encoding.

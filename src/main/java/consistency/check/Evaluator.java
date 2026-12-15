@@ -18,10 +18,20 @@ import consistency.mitl.Specification;
 public final class Evaluator {
 
   private final TimedWord word;
+  private final Map<String, boolean[]> auxiliary;
   private final Map<Formula, Boolean[]> memo = new HashMap<>();
 
   public Evaluator(TimedWord word) {
+    this(word, Map.of());
+  }
+
+  /**
+   * @param auxiliary values of propositions that are not events (such as the state bits of a
+   *     control flow) at each position
+   */
+  public Evaluator(TimedWord word, Map<String, boolean[]> auxiliary) {
     this.word = word;
+    this.auxiliary = auxiliary;
   }
 
   /** Name of the first part of the specification the word violates, or null if it satisfies all. */
@@ -38,6 +48,9 @@ public final class Evaluator {
       if (!spec.alphabet().contains(e.event())) {
         return "event " + e.event().name() + " not in alphabet";
       }
+    }
+    if (spec.controlFlow() != null && !spec.controlFlow().accepts(word.entries().stream().map(e -> e.event().name()).toList())) {
+      return "Petri net (the events are not a complete run of the net)";
     }
     Evaluator ev = new Evaluator(word);
     for (NamedFormula n : spec.initial()) {
@@ -67,7 +80,7 @@ public final class Evaluator {
     int n = word.length();
     return switch (f) {
       case Const c -> c.value();
-      case Prop p -> word.get(i).event().name().equals(p.name());
+      case Prop p -> auxiliary.containsKey(p.name()) ? auxiliary.get(p.name())[i] : word.get(i).event().name().equals(p.name());
       case Not x -> !holds(x.operand(), i);
       case And a -> allHold(a.operands(), i);
       case Or o -> anyHolds(o.operands(), i);

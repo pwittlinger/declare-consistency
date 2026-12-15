@@ -1,0 +1,5 @@
+# The Petri net runs H between A and C, so Chain Response[A, C] cannot hold together with it.
+activity A
+activity C
+Existence[A] | |
+Chain Response[A, C] | | |

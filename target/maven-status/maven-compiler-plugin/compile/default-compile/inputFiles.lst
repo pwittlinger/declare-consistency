@@ -28,6 +28,7 @@ C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\group
 C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\grouping\UnaryRule.java
 C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\grouping\UnsupportedFeatureException.java
 C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\Main.java
+C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\mitl\ControlFlow.java
 C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\mitl\EventProposition.java
 C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\mitl\export\MightyPplWriter.java
 C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\mitl\Formula.java
@@ -37,6 +38,10 @@ C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\mitl\
 C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\mitl\NamedFormula.java
 C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\mitl\Rational.java
 C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\mitl\Specification.java
+C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\petrinet\NetAutomaton.java
+C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\petrinet\PetriNet.java
+C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\petrinet\PnmlParser.java
+C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\petrinet\ReachabilityGraph.java
 C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\structure\Bdd.java
 C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\structure\Letter.java
 C:\Users\PWittlinger\Desktop\declare-consistency\src\main\java\consistency\structure\RuleAutomaton.java

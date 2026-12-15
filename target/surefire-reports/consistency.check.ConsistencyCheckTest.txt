@@ -1,4 +1,4 @@
 -------------------------------------------------------------------------------
 Test set: consistency.check.ConsistencyCheckTest
 -------------------------------------------------------------------------------
-Tests run: 14, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.622 s -- in consistency.check.ConsistencyCheckTest
+Tests run: 14, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 2.938 s -- in consistency.check.ConsistencyCheckTest

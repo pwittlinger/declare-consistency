@@ -1,6 +1,7 @@
 package consistency.structure;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -15,6 +16,7 @@ import consistency.grouping.DataClasses.DataClass;
 import consistency.grouping.RuleSet;
 import consistency.grouping.TimedRule;
 import consistency.grouping.UnaryRule;
+import consistency.petrinet.NetAutomaton;
 
 /**
  * Structural (untimed) consistency: is there a finite trace that satisfies every constraint once all
@@ -38,6 +40,13 @@ import consistency.grouping.UnaryRule;
  * (cheap, and small conflicts are the easiest to read). Otherwise it leaves out halves of the
  * constraints, then quarters, and so on, as long as the rest stays inconsistent; the last round
  * tries every remaining constraint on its own.
+ *
+ * <p>With a Petri net ({@link NetAutomaton}), a trace must also be a complete run of the net. The
+ * search then keeps one set of rule states per state of the net. A visible step of the net reads
+ * the letters of its activity, a gap step reads the gap letter (a stretch of activities that no
+ * constraint mentions), and the letters of activities outside the net can occur in every state.
+ * The stand-in letter then only stands for activities outside the net. A conflict is one with the
+ * net: it can be empty if the net alone has no complete run.
  */
 public final class StructuralChecker {
 
@@ -45,31 +54,52 @@ public final class StructuralChecker {
 
   public enum Status { CONSISTENT, INCONSISTENT, UNKNOWN }
 
+  /** The activity of the gap letter. */
+  public static final String GAP = "(gap)";
+
   /**
    * @param witness CONSISTENT: a shortest trace that satisfies the constraints (empty if the empty
    *     trace does); empty otherwise
-   * @param conflict INCONSISTENT: constraints that no trace satisfies together; empty otherwise
+   * @param trace the witness for showing: the labels of its letters, with each gap letter replaced
+   *     by the activities of the net it stands for
+   * @param conflict INCONSISTENT: constraints that no trace satisfies together (with the net, if
+   *     there is one); empty otherwise
    * @param minimal whether the conflict is minimal (false if a check on the way gave up)
    */
-  public record Result(Status status, List<Letter> witness, List<DeclareConstraint> conflict, boolean minimal) {
+  public record Result(Status status, List<Letter> witness, List<String> trace, List<DeclareConstraint> conflict,
+      boolean minimal) {
     public Result {
       witness = List.copyOf(witness);
+      trace = List.copyOf(trace);
       conflict = List.copyOf(conflict);
     }
   }
 
   private final RuleSet rules;
+  private final NetAutomaton net;
   private final int maxNodes;
   private final List<Letter> letters = new ArrayList<>();
   /** The automata of each constraint (two for succession templates), in line order. */
   private final Map<DeclareConstraint, List<RuleAutomaton>> automata = new LinkedHashMap<>();
+  /** The control automaton (the net, or one state that reads every letter): its states ... */
+  private final boolean[] controlAccepting;
+  /** ... and for each state and letter, the states it leads to. */
+  private final int[][][] control;
+  /** Letters with the same class move alike in the control automaton. */
+  private final String[] controlClass;
 
   public StructuralChecker(RuleSet rules) {
     this(rules, DEFAULT_MAX_NODES);
   }
 
   public StructuralChecker(RuleSet rules, int maxNodes) {
+    this(rules, null, maxNodes);
+  }
+
+  /** @param net the Petri net a trace must also be a complete run of, or null */
+  public StructuralChecker(RuleSet rules, NetAutomaton net, int maxNodes) {
     this.rules = rules;
+    this.net = net;
     this.maxNodes = maxNodes;
     for (String activity : rules.activities()) {
       List<DataClass> classes = rules.dataClasses(activity).classes();
@@ -77,9 +107,59 @@ public final class StructuralChecker {
         letters.add(new Letter(letters.size(), activity, k, classes.size() > 1));
       }
     }
-    if (!rules.unconstrainedActivities().isEmpty()) {
-      letters.add(new Letter(letters.size(), rules.unconstrainedActivities().get(0), new DataClass(0, Map.of()), false));
+    List<String> others = rules.unconstrainedActivities().stream()
+        .filter(a -> net == null || !net.netActivities().contains(a)).toList();
+    Letter standIn = null;
+    if (!others.isEmpty()) {
+      standIn = new Letter(letters.size(), others.get(0), new DataClass(0, Map.of()), false);
+      letters.add(standIn);
     }
+    Letter gap = null;
+    if (net != null && net.steps().stream().anyMatch(NetAutomaton.Step::isGap)) {
+      gap = new Letter(letters.size(), GAP, new DataClass(0, Map.of()), false);
+      letters.add(gap);
+    }
+
+    int states = net == null ? 1 : net.states();
+    controlAccepting = new boolean[states];
+    List<List<List<Integer>>> targets = new ArrayList<>();
+    for (int s = 0; s < states; s++) {
+      controlAccepting[s] = net == null || net.accepting(s);
+      List<List<Integer>> perLetter = new ArrayList<>();
+      for (int l = 0; l < letters.size(); l++) {
+        perLetter.add(new ArrayList<>());
+      }
+      targets.add(perLetter);
+    }
+    controlClass = new String[letters.size()];
+    for (Letter l : letters) {
+      boolean free = net == null || l == standIn || net.freeActivities().contains(l.activity());
+      controlClass[l.index()] = free ? "" : l == gap ? GAP : l.activity();
+      if (free) {
+        for (int s = 0; s < states; s++) {
+          targets.get(s).get(l.index()).add(s);
+        }
+      }
+    }
+    if (net != null) {
+      for (NetAutomaton.Step step : net.steps()) {
+        for (Letter l : letters) {
+          if (step.isGap() ? l == gap : l.activity().equals(step.activity())) {
+            List<Integer> to = targets.get(step.from()).get(l.index());
+            if (!to.contains(step.to())) {
+              to.add(step.to());
+            }
+          }
+        }
+      }
+    }
+    control = new int[states][letters.size()][];
+    for (int s = 0; s < states; s++) {
+      for (int l = 0; l < letters.size(); l++) {
+        control[s][l] = targets.get(s).get(l).stream().mapToInt(Integer::intValue).toArray();
+      }
+    }
+
     for (DeclareConstraint c : rules.constraints()) {
       automata.put(c, new ArrayList<>());
     }
@@ -96,7 +176,8 @@ public final class StructuralChecker {
 
   /**
    * The letters (activity and data class), in the order of {@link RuleSet#activities()}, then the
-   * one for the activities that no constraint mentions, if there are any.
+   * one for the activities that no constraint mentions, if there are any, then the gap letter if
+   * the net has gaps.
    */
   public List<Letter> letters() {
     return List.copyOf(letters);
@@ -119,6 +200,9 @@ public final class StructuralChecker {
    */
   public Result check(Collection<DeclareConstraint> constraints, boolean nonEmpty) {
     List<DeclareConstraint> ordered = ordered(constraints);
+    if (net != null && search(List.of(), nonEmpty).status() == Status.INCONSISTENT) {
+      return new Result(Status.INCONSISTENT, List.of(), List.of(), List.of(), true); // the net alone
+    }
     if (ordered.size() > 2) {
       Result small = smallConflict(ordered, nonEmpty);
       if (small != null) {
@@ -127,7 +211,7 @@ public final class StructuralChecker {
     }
     Outcome outcome = search(ordered, nonEmpty);
     if (outcome.status() != Status.INCONSISTENT) {
-      return new Result(outcome.status(), outcome.witness(), List.of(), false);
+      return new Result(outcome.status(), outcome.witness(), trace(outcome), List.of(), false);
     }
     // Leave out halves, then quarters, ... and finally single constraints while the rest stays
     // inconsistent; the last round tries every constraint on its own, so the result is minimal.
@@ -150,7 +234,7 @@ public final class StructuralChecker {
         break;
       }
     }
-    return new Result(Status.INCONSISTENT, List.of(), core, minimal);
+    return new Result(Status.INCONSISTENT, List.of(), List.of(), core, minimal);
   }
 
   /** A conflict of one constraint or of two, or null if there is none. */
@@ -159,7 +243,7 @@ public final class StructuralChecker {
     for (DeclareConstraint c : ordered) {
       Status status = search(List.of(c), nonEmpty).status();
       if (status == Status.INCONSISTENT) {
-        return new Result(Status.INCONSISTENT, List.of(), List.of(c), true);
+        return new Result(Status.INCONSISTENT, List.of(), List.of(), List.of(c), true);
       }
       singlesDecided &= status == Status.CONSISTENT;
     }
@@ -167,15 +251,35 @@ public final class StructuralChecker {
       for (int j = i + 1; j < ordered.size(); j++) {
         List<DeclareConstraint> pair = List.of(ordered.get(i), ordered.get(j));
         if (search(pair, nonEmpty).status() == Status.INCONSISTENT) {
-          return new Result(Status.INCONSISTENT, List.of(), pair, singlesDecided);
+          return new Result(Status.INCONSISTENT, List.of(), List.of(), pair, singlesDecided);
         }
       }
     }
     return null;
   }
 
-  /** Whether the trace satisfies every given constraint. */
+  /** Whether the trace satisfies every given constraint (and is a complete run of the net). */
   public boolean accepts(List<Letter> word, Collection<DeclareConstraint> constraints) {
+    boolean[] states = new boolean[controlAccepting.length];
+    states[0] = true;
+    for (Letter l : word) {
+      boolean[] next = new boolean[states.length];
+      for (int s = 0; s < states.length; s++) {
+        if (states[s]) {
+          for (int t : control[s][l.index()]) {
+            next[t] = true;
+          }
+        }
+      }
+      states = next;
+    }
+    boolean end = false;
+    for (int s = 0; s < states.length; s++) {
+      end |= states[s] && controlAccepting[s];
+    }
+    if (!end) {
+      return false;
+    }
     for (DeclareConstraint c : ordered(constraints)) {
       for (RuleAutomaton a : automata.get(c)) {
         int s = 0;
@@ -214,7 +318,8 @@ public final class StructuralChecker {
 
   // --- search --------------------------------------------------------------------------------
 
-  private record Outcome(Status status, List<Letter> witness) {}
+  /** @param states with a witness, the control states along it (one more than letters) */
+  private record Outcome(Status status, List<Letter> witness, int[] states) {}
 
   private Outcome search(List<DeclareConstraint> constraints, boolean nonEmpty) {
     List<RuleAutomaton> all = new ArrayList<>();
@@ -231,10 +336,11 @@ public final class StructuralChecker {
     // Automata that accept every word over the usable letters do not matter.
     List<RuleAutomaton> autos = all.stream().filter(a -> !acceptsEverything(a, usable))
         .sorted(java.util.Comparator.comparingInt(a -> a.firstLetter)).toList();
-    // Letters that act the same on every automaton are interchangeable; keep the first.
-    Map<List<Integer>, Integer> bySignature = new LinkedHashMap<>();
+    // Letters that act the same on every automaton (and in the net) are interchangeable; keep the first.
+    Map<List<Object>, Integer> bySignature = new LinkedHashMap<>();
     for (int l : usable) {
-      List<Integer> signature = new ArrayList<>();
+      List<Object> signature = new ArrayList<>();
+      signature.add(controlClass[l]);
       for (RuleAutomaton a : autos) {
         signature.add(a.delta[0][l]);
         signature.add(a.delta[1][l]);
@@ -257,6 +363,7 @@ public final class StructuralChecker {
       }
     }
 
+    int states = controlAccepting.length;
     Bdd bdd = new Bdd(n, maxNodes);
     try {
       int start = Bdd.TRUE;
@@ -268,73 +375,144 @@ public final class StructuralChecker {
           accepting = bdd.mk(i, acc[0] ? accepting : Bdd.FALSE, acc[1] ? accepting : Bdd.FALSE);
         }
       }
-      if (!nonEmpty && bdd.and(start, accepting) != Bdd.FALSE) {
-        return new Outcome(Status.CONSISTENT, List.of());
+      if (!nonEmpty && controlAccepting[0] && bdd.and(start, accepting) != Bdd.FALSE) {
+        return new Outcome(Status.CONSISTENT, List.of(), new int[] {0});
       }
-      // layers.get(d): the states first reached after d letters
-      List<Integer> layers = new ArrayList<>(List.of(start));
-      int reached = start;
-      int frontier = start;
-      while (frontier != Bdd.FALSE) {
-        int next = Bdd.FALSE;
-        for (int k = 0; k < alphabet.length; k++) {
-          next = bdd.or(next, bdd.map(frontier, to0[k], to1[k], nextChanged[k], k));
+      // layers.get(d)[s]: the rule states first reached in control state s after d letters
+      int[] reached = new int[states];
+      int[] frontier = new int[states];
+      reached[0] = start;
+      frontier[0] = start;
+      List<int[]> layers = new ArrayList<>();
+      layers.add(frontier.clone());
+      while (Arrays.stream(frontier).anyMatch(f -> f != Bdd.FALSE)) {
+        int[] next = new int[states];
+        for (int s = 0; s < states; s++) {
+          if (frontier[s] == Bdd.FALSE) {
+            continue;
+          }
+          for (int k = 0; k < alphabet.length; k++) {
+            int[] to = control[s][alphabet[k]];
+            if (to.length == 0) {
+              continue;
+            }
+            int image = bdd.map(frontier[s], to0[k], to1[k], nextChanged[k], k);
+            for (int t : to) {
+              next[t] = bdd.or(next[t], image);
+            }
+          }
         }
-        int hit = bdd.and(next, accepting);
-        if (hit != Bdd.FALSE) {
-          return new Outcome(Status.CONSISTENT, witness(bdd, layers, hit, autos, alphabet));
+        for (int t = 0; t < states; t++) {
+          int hit = controlAccepting[t] ? bdd.and(next[t], accepting) : Bdd.FALSE;
+          if (hit != Bdd.FALSE) {
+            return witness(bdd, layers, hit, t, autos, alphabet);
+          }
         }
-        frontier = bdd.and(next, bdd.not(reached));
-        reached = bdd.or(reached, frontier);
-        layers.add(frontier);
+        for (int t = 0; t < states; t++) {
+          frontier[t] = bdd.and(next[t], bdd.not(reached[t]));
+          reached[t] = bdd.or(reached[t], frontier[t]);
+        }
+        layers.add(frontier.clone());
         if (bdd.nodes() > maxNodes / 2) {
           // Keep only the nodes still in use.
-          int[] roots = new int[layers.size() + 3];
-          for (int d = 0; d < layers.size(); d++) {
-            roots[d] = layers.get(d);
+          int[] roots = new int[(layers.size() + 2) * states + 1];
+          int r = 0;
+          for (int[] layer : layers) {
+            for (int s = 0; s < states; s++) {
+              roots[r++] = layer[s];
+            }
           }
-          roots[layers.size()] = accepting;
-          roots[layers.size() + 1] = reached;
-          roots[layers.size() + 2] = frontier;
+          for (int s = 0; s < states; s++) {
+            roots[r++] = reached[s];
+            roots[r++] = frontier[s];
+          }
+          roots[r] = accepting;
           bdd = bdd.compact(roots);
-          for (int d = 0; d < layers.size(); d++) {
-            layers.set(d, roots[d]);
+          r = 0;
+          for (int[] layer : layers) {
+            for (int s = 0; s < states; s++) {
+              layer[s] = roots[r++];
+            }
           }
-          accepting = roots[layers.size()];
-          reached = roots[layers.size() + 1];
-          frontier = roots[layers.size() + 2];
+          for (int s = 0; s < states; s++) {
+            reached[s] = roots[r++];
+            frontier[s] = roots[r++];
+          }
+          accepting = roots[r];
         }
       }
-      return new Outcome(Status.INCONSISTENT, List.of());
+      return new Outcome(Status.INCONSISTENT, List.of(), null);
     } catch (Bdd.TooLarge e) {
-      return new Outcome(Status.UNKNOWN, List.of());
+      return new Outcome(Status.UNKNOWN, List.of(), null);
     }
   }
 
   /**
-   * A shortest trace to one of the states in {@code hit}, which the letters lead to from the last
-   * layer: walks back through the layers, each time to a state the previous layer contains.
+   * A shortest trace to one of the rule states in {@code hit} in control state {@code state}, which
+   * the letters lead to from the last layer: walks back through the layers, each time to a state the
+   * previous layer contains.
    */
-  private List<Letter> witness(Bdd bdd, List<Integer> layers, int hit, List<RuleAutomaton> autos, int[] alphabet) {
+  private Outcome witness(Bdd bdd, List<int[]> layers, int hit, int state, List<RuleAutomaton> autos, int[] alphabet) {
     int[] target = bdd.anySat(hit);
     List<Letter> word = new ArrayList<>();
+    int[] path = new int[layers.size() + 1];
+    path[layers.size()] = state;
     for (int depth = layers.size() - 1; depth >= 0; depth--) {
-      int k = 0;
       int from = Bdd.FALSE;
-      for (; k < alphabet.length; k++) {
-        from = bdd.and(layers.get(depth), preimage(bdd, target, autos, alphabet[k]));
-        if (from != Bdd.FALSE) {
-          break;
+      int letter = -1;
+      int source = -1;
+      search:
+      for (int s = 0; s < controlAccepting.length; s++) {
+        if (layers.get(depth)[s] == Bdd.FALSE) {
+          continue;
+        }
+        for (int k = 0; k < alphabet.length; k++) {
+          if (!contains(control[s][alphabet[k]], state)) {
+            continue;
+          }
+          from = bdd.and(layers.get(depth)[s], preimage(bdd, target, autos, alphabet[k]));
+          if (from != Bdd.FALSE) {
+            letter = alphabet[k];
+            source = s;
+            break search;
+          }
         }
       }
       if (from == Bdd.FALSE) {
         throw new IllegalStateException("no predecessor in layer " + depth);
       }
-      word.add(letters.get(alphabet[k]));
+      word.add(letters.get(letter));
       target = bdd.anySat(from);
+      state = source;
+      path[depth] = state;
     }
     Collections.reverse(word);
-    return word;
+    return new Outcome(Status.CONSISTENT, word, path);
+  }
+
+  private static boolean contains(int[] values, int value) {
+    for (int v : values) {
+      if (v == value) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** The witness for showing, each gap letter replaced by the activities of its stretch of the net. */
+  private List<String> trace(Outcome outcome) {
+    List<String> result = new ArrayList<>();
+    for (int i = 0; i < outcome.witness().size(); i++) {
+      Letter l = outcome.witness().get(i);
+      NetAutomaton.Gap gap = l.activity().equals(GAP) && net != null
+          ? net.gap(outcome.states()[i], outcome.states()[i + 1]) : null;
+      if (gap == null) {
+        result.add(l.label());
+      } else {
+        gap.firings().forEach(f -> result.add(f.activity()));
+      }
+    }
+    return result;
   }
 
   /** The states from which the letter leads to the given state, as a conjunction of literals. */

@@ -20,12 +20,14 @@ import consistency.grouping.DataClasses.DataClass;
 import consistency.grouping.RuleSet;
 import consistency.grouping.TimedRule;
 import consistency.grouping.UnaryRule;
+import consistency.mitl.ControlFlow;
 import consistency.mitl.EventProposition;
 import consistency.mitl.Formula;
 import consistency.mitl.Formulas;
 import consistency.mitl.Interval;
 import consistency.mitl.NamedFormula;
 import consistency.mitl.Specification;
+import consistency.petrinet.NetAutomaton;
 
 import static consistency.mitl.Formulas.*;
 
@@ -59,6 +61,14 @@ import static consistency.mitl.Formulas.*;
  * </ul>
  *
  * Rules of the same activation group are conjoined into one invariant per activation duration class.
+ *
+ * <h2>With a Petri net</h2>
+ *
+ * The net becomes the {@link ControlFlow} of the specification, from its {@link NetAutomaton}: a
+ * visible step reads any event of its activity, and a gap step reads one gap event, which has the
+ * gap's duration (one gap event per distinct duration). Activities that the model declares but the
+ * net does not contain are free events. The stand-in for activities that no constraint mentions
+ * only stands for those outside the net: the net decides where its own activities occur.
  */
 public final class MitlTranslator {
 
@@ -66,16 +76,23 @@ public final class MitlTranslator {
     public static final Options DEFAULT = new Options(false);
   }
 
+  /** The activity of gap events. */
+  public static final String GAP = "(gap)";
+
   private final RuleSet rules;
   private final Options options;
+  private final NetAutomaton net;
+  private final Set<String> usedNames = new LinkedHashSet<>();
+  private final Map<Long, EventProposition> gapEvents = new TreeMap<>();
+  private EventProposition standIn;
   private final List<EventProposition> alphabet = new ArrayList<>();
   private final Map<String, List<EventProposition>> eventsByActivity = new LinkedHashMap<>();
   private final Map<EventProposition, DataClass> dataClassOf = new HashMap<>();
 
-  private MitlTranslator(RuleSet rules, ResourceAssignment assignment, Options options) {
+  private MitlTranslator(RuleSet rules, ResourceAssignment assignment, Options options, NetAutomaton net) {
     this.rules = rules;
     this.options = options;
-    Set<String> usedNames = new LinkedHashSet<>();
+    this.net = net;
     for (String activity : rules.activities()) {
       List<ResourceOption> resourceOptions = assignment.optionsFor(activity);
       if (resourceOptions.isEmpty()) {
@@ -96,25 +113,48 @@ public final class MitlTranslator {
       eventsByActivity.put(activity, events);
     }
     // One event for all activities that no constraint mentions (see the class comment).
-    EventProposition other = otherActivity(rules, assignment);
+    EventProposition other = otherActivity(rules, assignment, net);
     if (other != null) {
-      alphabet.add(new EventProposition(uniqueName(other.name(), usedNames), other.activity(), other.resource(),
-          other.duration(), ""));
+      standIn = new EventProposition(uniqueName(other.name(), usedNames), other.activity(), other.resource(),
+          other.duration(), "");
+      alphabet.add(standIn);
+    }
+    if (net != null) {
+      for (NetAutomaton.Step s : net.steps()) {
+        if (s.isGap()) {
+          gapEvents.computeIfAbsent(s.gap().duration(), d -> new EventProposition(uniqueName("gap_" + d + "h", usedNames),
+              GAP, "-", d, ""));
+        }
+      }
+      alphabet.addAll(gapEvents.values());
     }
   }
 
   public static Specification translate(RuleSet rules, ResourceAssignment assignment, Options options) {
-    return new MitlTranslator(rules, assignment, options).build();
+    return translate(rules, assignment, options, null);
   }
 
   /**
-   * The event that stands for every activity no constraint mentions: of all their resource options,
-   * the one with the shortest duration (the first one on a tie), or null if none has a duration.
+   * With a Petri net (as an automaton, see {@link NetAutomaton}), whose activities all need a
+   * duration in the assignment; null for none.
    */
-  private static EventProposition otherActivity(RuleSet rules, ResourceAssignment assignment) {
+  public static Specification translate(RuleSet rules, ResourceAssignment assignment, Options options,
+      NetAutomaton net) {
+    return new MitlTranslator(rules, assignment, options, net).build();
+  }
+
+  /**
+   * The event that stands for every activity no constraint mentions (and that the net, if there is
+   * one, does not contain): of all their resource options, the one with the shortest duration (the
+   * first one on a tie), or null if none has a duration.
+   */
+  private static EventProposition otherActivity(RuleSet rules, ResourceAssignment assignment, NetAutomaton net) {
     String activity = null;
     ResourceOption best = null;
     for (String a : rules.unconstrainedActivities()) {
+      if (net != null && net.netActivities().contains(a)) {
+        continue;
+      }
       for (ResourceOption option : assignment.optionsFor(a)) {
         if (best == null || option.duration() < best.duration()) {
           activity = a;
@@ -140,7 +180,47 @@ public final class MitlTranslator {
     // Conditions no value satisfies can leave formulas that always hold.
     initial.removeIf(n -> n.formula().equals(TRUE));
     invariants.removeIf(n -> n.formula().equals(TRUE));
-    return new Specification(alphabet, initial, invariants);
+    return new Specification(alphabet, initial, invariants, net == null ? null : controlFlow());
+  }
+
+  /** The net's automaton over the events (see the class comment). */
+  private ControlFlow controlFlow() {
+    List<ControlFlow.Edge> edges = new ArrayList<>();
+    for (NetAutomaton.Step s : net.steps()) {
+      if (s.isGap()) {
+        List<ControlFlow.HiddenEvent> hidden = s.gap().firings().stream()
+            .map(f -> new ControlFlow.HiddenEvent(f.activity(), f.resource(), f.duration())).toList();
+        edges.add(new ControlFlow.Edge(s.from(), s.to(), List.of(gapEvents.get(s.gap().duration()).name()),
+            "gap " + s.gap().duration() + "h (" + String.join(", ", s.gap().firings().stream().map(NetAutomaton.Firing::activity).toList()) + ")",
+            hidden));
+      } else {
+        edges.add(new ControlFlow.Edge(s.from(), s.to(), names(eventsByActivity.get(s.activity())), s.activity(), List.of()));
+      }
+    }
+    List<String> free = new ArrayList<>();
+    for (String a : net.freeActivities()) {
+      if (eventsByActivity.containsKey(a)) {
+        free.addAll(names(eventsByActivity.get(a)));
+      }
+    }
+    if (standIn != null) {
+      free.add(standIn.name());
+    }
+    List<String> bits = new ArrayList<>();
+    for (int j = 0; j < ControlFlow.bitsFor(net.states()); j++) {
+      bits.add(uniqueName("net_state_" + j, usedNames));
+    }
+    List<String> labels = new ArrayList<>();
+    boolean[] accepting = new boolean[net.states()];
+    for (int s = 0; s < net.states(); s++) {
+      labels.add(net.stateLabel(s));
+      accepting[s] = net.accepting(s);
+    }
+    return new ControlFlow(labels, accepting, edges, free, bits);
+  }
+
+  private static List<String> names(List<EventProposition> events) {
+    return events.stream().map(EventProposition::name).toList();
   }
 
   // --- well-formedness -----------------------------------------------------------------------

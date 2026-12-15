@@ -1,1 +1,15 @@
+consistency\grouping\ActivationAnalysisTest.class
+consistency\check\ConsistencyCheckTest.class
+consistency\grouping\RuleSetTest.class
+consistency\translation\MitlTranslatorTest.class
+consistency\mitl\export\MightyPplWriterTest.class
+consistency\structure\StructuralCheckerTest.class
 consistency\structure\StructuralCheckerTest$1.class
+consistency\grouping\DataClassesTest.class
+consistency\data\ConditionParserTest.class
+consistency\assignment\ResourceAssignmentTest.class
+consistency\check\EvaluatorTest.class
+consistency\check\MightyPplCheckerTest.class
+consistency\MainTest$Run.class
+consistency\MainTest.class
+consistency\declare\DeclParserTest.class

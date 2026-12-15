@@ -19,6 +19,10 @@ import consistency.declare.DeclareConstraint;
 import consistency.grouping.RuleSet;
 import consistency.mitl.Rational;
 import consistency.mitl.Specification;
+import consistency.petrinet.NetAutomaton;
+import consistency.petrinet.PetriNet;
+import consistency.petrinet.ReachabilityGraph;
+import consistency.petrinet.TestNets;
 import consistency.structure.StructuralChecker.Result;
 import consistency.structure.StructuralChecker.Status;
 import consistency.translation.MitlTranslator;
@@ -331,6 +335,140 @@ class StructuralCheckerTest {
       assertEquals(full.conflict().size(), small.conflict().size(), rules.constraints().toString());
     }
     assertTrue(compared > 20, "too few comparisons: " + compared);
+  }
+
+  // --- with a Petri net ----------------------------------------------------------------------
+
+  private static NetAutomaton automaton(RuleSet rules, PetriNet net) {
+    List<String> declared = new ArrayList<>(rules.activities());
+    declared.addAll(rules.unconstrainedActivities());
+    return NetAutomaton.of(ReachabilityGraph.of(net, 1000), rules.activities(), declared, null);
+  }
+
+  @Test
+  void theNetCanForceAConflict() {
+    // The net runs H between A and C: Chain Response[A, C] cannot hold.
+    PetriNet net = TestNets.net("p0", "p3", "A: p0 -> p1", "H: p1 -> p2", "C: p2 -> p3");
+    RuleSet rules = rules("Existence[A] | |", "Chain Response[A, C] | | |", "Response[B, A] | | |");
+    Result r = new StructuralChecker(rules, automaton(rules, net), StructuralChecker.DEFAULT_MAX_NODES).check(false);
+    assertEquals(Status.INCONSISTENT, r.status());
+    assertEquals(List.of(8), conflictLines(r));
+    assertTrue(r.minimal());
+
+    // Not Chain Response is fine: H is shown where the gap is.
+    rules = rules("Not Chain Response[A, C] | | |");
+    r = new StructuralChecker(rules, automaton(rules, net), StructuralChecker.DEFAULT_MAX_NODES).check(false);
+    assertEquals(Status.CONSISTENT, r.status());
+    assertEquals(List.of("A", "H", "C"), r.trace());
+    assertEquals(List.of("A", StructuralChecker.GAP, "C"), r.witness().stream().map(Letter::activity).toList());
+
+    // Without a complete run, the net alone is the conflict.
+    PetriNet stuck = TestNets.net("p0", "p9", "A: p0 -> p1");
+    Result none = new StructuralChecker(rules, automaton(rules, stuck), StructuralChecker.DEFAULT_MAX_NODES).check(false);
+    assertEquals(Status.INCONSISTENT, none.status());
+    assertEquals(List.of(), none.conflict());
+  }
+
+  @Test
+  void activitiesOutsideTheNetAreFree() {
+    // B is not in the net and may occur anywhere; the net's own A must happen.
+    PetriNet net = TestNets.net("p0", "p1", "A: p0 -> p1");
+    RuleSet rules = rules("Response[A, B] | | |", "Precedence[B, A] | | |");
+    Result r = new StructuralChecker(rules, automaton(rules, net), StructuralChecker.DEFAULT_MAX_NODES).check(false);
+    assertEquals(Status.CONSISTENT, r.status());
+    assertEquals(List.of("B", "A", "B"), r.trace());
+  }
+
+  /** With random nets (cycles allowed): the search agrees with trying every short word, and conflicts are minimal. */
+  @Test
+  void searchWithANetAgreesWithBruteForce() {
+    Random random = new Random(17);
+    int inconsistent = 0;
+    int consistent = 0;
+    for (int model = 0; model < 120; model++) {
+      PetriNet net = TestNets.random(random, 3 + random.nextInt(3), 3 + random.nextInt(4), List.of("A", "B", "C", "D"),
+          random.nextBoolean());
+      RuleSet rules = randomModel(random, 1 + random.nextInt(4));
+      StructuralChecker checker = new StructuralChecker(rules, automaton(rules, net), StructuralChecker.DEFAULT_MAX_NODES);
+      List<DeclareConstraint> all = checker.constraints();
+      boolean nonEmpty = random.nextBoolean();
+      Result r = checker.check(nonEmpty);
+      int shortest = shortestAccepted(checker, all, nonEmpty, 4);
+      String context = rules.constraints() + (nonEmpty ? " (non-empty)" : "");
+      switch (r.status()) {
+        case CONSISTENT -> {
+          consistent++;
+          assertTrue(checker.accepts(r.witness(), all), context);
+          if (shortest >= 0) {
+            assertEquals(shortest, r.witness().size(), context);
+          } else {
+            assertTrue(r.witness().size() > 4, context);
+          }
+        }
+        case INCONSISTENT -> {
+          inconsistent++;
+          assertEquals(-1, shortest, context);
+          assertTrue(r.minimal(), context);
+          for (DeclareConstraint c : r.conflict()) {
+            List<DeclareConstraint> rest = new ArrayList<>(r.conflict());
+            rest.remove(c);
+            assertEquals(Status.CONSISTENT, checker.check(rest, nonEmpty).status(), context + " without " + c);
+          }
+        }
+        case UNKNOWN -> fail(context);
+      }
+    }
+    assertTrue(inconsistent > 10 && consistent > 10, consistent + " consistent, " + inconsistent + " inconsistent");
+  }
+
+  /**
+   * Gaps change nothing: the same model where every activity of the net is mentioned (by a
+   * constraint whose condition no value meets), so that each firing is its own letter, is
+   * structurally consistent exactly when the model with gaps is.
+   */
+  @Test
+  void gapsAgreeWithSingleLetters() {
+    Random random = new Random(19);
+    List<String> activities = List.of("A", "B", "C", "D");
+    List<String> header = new ArrayList<>();
+    for (String a : activities) {
+      header.add("activity " + a);
+      header.add("bind " + a + ": x");
+    }
+    header.add("x: integer between 0 and 100");
+    int inconsistent = 0;
+    for (int model = 0; model < 150; model++) {
+      PetriNet net = TestNets.random(random, 3 + random.nextInt(3), 3 + random.nextInt(5), activities, random.nextBoolean());
+      List<String> lines = new ArrayList<>(header);
+      for (int i = 1 + random.nextInt(3); i > 0; i--) {
+        String template = BINARY[random.nextInt(BINARY.length)];
+        lines.add(random.nextInt(4) == 0
+            ? UNARY[random.nextInt(UNARY.length)] + "[" + ACTIVITIES[random.nextInt(3)] + "] | |"
+            : template + "[" + ACTIVITIES[random.nextInt(3)] + ", " + ACTIVITIES[random.nextInt(3)] + "] | | |");
+      }
+      RuleSet gaps = RuleSet.of(DeclParser.parse(lines));
+      for (String a : activities) {
+        if (!gaps.activities().contains(a)) {
+          lines.add("Absence[" + a + "] |A.x > 100 |");
+        }
+      }
+      RuleSet single = RuleSet.of(DeclParser.parse(lines));
+      boolean nonEmpty = random.nextBoolean();
+      Result r1 = new StructuralChecker(gaps, automaton(gaps, net), StructuralChecker.DEFAULT_MAX_NODES).check(nonEmpty);
+      Result r2 = new StructuralChecker(single, automaton(single, net), StructuralChecker.DEFAULT_MAX_NODES).check(nonEmpty);
+      assertEquals(r2.status(), r1.status(), lines.subList(header.size(), lines.size()).toString());
+      if (r1.status() == Status.CONSISTENT) {
+        // The witness with its gaps spelled out is a witness of the other model.
+        List<Letter> word = r1.trace().stream().map(a -> new StructuralChecker(single, automaton(single, net),
+            StructuralChecker.DEFAULT_MAX_NODES).letters().stream().filter(l -> l.label().equals(a)).findFirst().orElseThrow())
+            .toList();
+        StructuralChecker other = new StructuralChecker(single, automaton(single, net), StructuralChecker.DEFAULT_MAX_NODES);
+        assertTrue(other.accepts(word, other.constraints()), r1.trace().toString());
+      } else {
+        inconsistent++;
+      }
+    }
+    assertTrue(inconsistent > 10, "too few inconsistent models: " + inconsistent);
   }
 
   /** The length of a shortest accepted word up to {@code maxLength}, or -1. */

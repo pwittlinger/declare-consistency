@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<pnml>
+  <net id="net1" type="http://www.pnml.org/version-2009/grammar/pnmlcoremodel">
+    <name><text>net_chain</text></name>
+    <page id="page">
+      <place id="p0"><name><text>start</text></name><initialMarking><text>1</text></initialMarking></place>
+      <place id="p1"><name><text>p1</text></name></place>
+      <place id="p2"><name><text>p2</text></name></place>
+      <place id="p3"><name><text>end</text></name><finalMarking><text>1</text></finalMarking></place>
+      <transition id="tA"><name><text>A</text></name><toolspecific tool="ProM" version="6.4" activity="A"/></transition>
+      <transition id="tH"><name><text>H</text></name><toolspecific tool="ProM" version="6.4" activity="H"/></transition>
+      <transition id="tC"><name><text>C</text></name><toolspecific tool="ProM" version="6.4" activity="C"/></transition>
+      <arc id="a1" source="p0" target="tA"/>
+      <arc id="a2" source="tA" target="p1"/>
+      <arc id="a3" source="p1" target="tH"/>
+      <arc id="a4" source="tH" target="p2"/>
+      <arc id="a5" source="p2" target="tC"/>
+      <arc id="a6" source="tC" target="p3"/>
+    </page>
+  </net>
+</pnml>

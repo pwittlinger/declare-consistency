@@ -9,6 +9,7 @@ import consistency.grouping.ActivationGroup;
 import consistency.grouping.RuleSet;
 import consistency.grouping.TimedRule;
 import consistency.grouping.UnaryRule;
+import consistency.petrinet.NetAutomaton;
 import consistency.structure.StructuralChecker.Result;
 import consistency.structure.StructuralChecker.Status;
 
@@ -27,6 +28,9 @@ import consistency.structure.StructuralChecker.Status;
  * If the conflict contains such a constraint, the model is checked again without all of them. A
  * conflict among the rest still carries over; otherwise the temporal check has to decide.
  *
+ * <p>The same holds with a Petri net: the net has no time, and a timed run of the net, with each
+ * stretch of activities that no constraint mentions as one gap, is a run of the untimed check.
+ *
  * @param untimed the check of all constraints, without windows
  * @param stricter the constraints of the untimed conflict that are stricter without their windows
  * @param withoutStricter the check of the model without every constraint that is stricter without
@@ -44,8 +48,14 @@ public record StructuralAnalysis(Result untimed, List<DeclareConstraint> stricte
    *     windows), so that they cannot make a dropped constraint stricter
    */
   public static StructuralAnalysis of(RuleSet rules, boolean nonEmpty, boolean ignoreActivationWindows,
-      int maxStates) {
-    StructuralChecker checker = new StructuralChecker(rules, maxStates);
+      int maxNodes) {
+    return of(rules, null, nonEmpty, ignoreActivationWindows, maxNodes);
+  }
+
+  /** @param net the Petri net a trace must also be a complete run of, or null */
+  public static StructuralAnalysis of(RuleSet rules, NetAutomaton net, boolean nonEmpty,
+      boolean ignoreActivationWindows, int maxNodes) {
+    StructuralChecker checker = new StructuralChecker(rules, net, maxNodes);
     Result untimed = checker.check(nonEmpty);
     if (untimed.status() != Status.INCONSISTENT) {
       return new StructuralAnalysis(untimed, List.of(), null);

@@ -2,8 +2,11 @@ package consistency.check;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import com.microsoft.z3.ArithExpr;
 import com.microsoft.z3.BoolExpr;
@@ -18,6 +21,7 @@ import com.microsoft.z3.RealSort;
 import com.microsoft.z3.Solver;
 import com.microsoft.z3.Status;
 
+import consistency.mitl.ControlFlow;
 import consistency.mitl.EventProposition;
 import consistency.mitl.Formula;
 import consistency.mitl.Formula.*;
@@ -35,6 +39,11 @@ import consistency.mitl.Specification;
  * following the semantics in {@link Formula}. A finite word of length n is a complete model, so a
  * SAT answer is a real witness (and is re-checked with {@link Evaluator}). UNSAT for all n ≤ bound
  * only means there is no witness of that length.
+ *
+ * <p>A control flow (Petri net) is encoded as an automaton, not as formulas: position i gets a
+ * state variable {@code q_i} (the state before its event, {@code q_0 = 0}), each event follows an
+ * edge from {@code q_i} to {@code q_{i+1}} or is free and keeps the state, and {@code q_n} is
+ * accepting. Lengths below the automaton's shortest accepted word are skipped.
  */
 public final class Z3BoundedChecker implements ConsistencyChecker {
 
@@ -63,7 +72,19 @@ public final class Z3BoundedChecker implements ConsistencyChecker {
     if (spec.alphabet().isEmpty()) {
       return new CheckResult(CheckResult.Status.NO_TRACE_WITHIN_BOUND, null, bound, "empty alphabet: no non-empty trace exists");
     }
-    for (int n = 1; n <= bound; n++) {
+    int shortest = 1;
+    if (spec.controlFlow() != null) {
+      int run = spec.controlFlow().shortestAccepted();
+      if (run < 0) {
+        return new CheckResult(CheckResult.Status.INCONSISTENT, null, 0, "no run of the Petri net reaches a final marking");
+      }
+      if (run > bound) {
+        return new CheckResult(CheckResult.Status.NO_TRACE_WITHIN_BOUND, null, bound, "the shortest complete run of the"
+            + " Petri net has " + run + " steps (a gap counts as one), more than " + bound);
+      }
+      shortest = Math.max(1, run);
+    }
+    for (int n = shortest; n <= bound; n++) {
       try (Context ctx = new Context()) {
         Status status;
         TimedWord witness = null;
@@ -137,7 +158,53 @@ public final class Z3BoundedChecker implements ConsistencyChecker {
           cs.add(at(f.formula(), i));
         }
       }
+      if (spec.controlFlow() != null) {
+        controlFlow(spec.controlFlow(), cs);
+      }
       return cs.toArray(new BoolExpr[0]);
+    }
+
+    /** The automaton: state variables q_0..q_n, one edge (or a free event) per position. */
+    private void controlFlow(ControlFlow cf, List<BoolExpr> cs) {
+      IntExpr[] q = new IntExpr[n + 1];
+      for (int i = 0; i <= n; i++) {
+        q[i] = ctx.mkIntConst("q_" + i);
+      }
+      cs.add(ctx.mkEq(q[0], ctx.mkInt(0)));
+      // The events of all edges between the same two states.
+      Map<List<Integer>, Set<String>> byEnds = new LinkedHashMap<>();
+      for (ControlFlow.Edge e : cf.edges()) {
+        byEnds.computeIfAbsent(List.of(e.from(), e.to()), k -> new LinkedHashSet<>()).addAll(e.events());
+      }
+      for (int i = 0; i < n; i++) {
+        List<BoolExpr> options = new ArrayList<>();
+        for (Map.Entry<List<Integer>, Set<String>> e : byEnds.entrySet()) {
+          options.add(ctx.mkAnd(ctx.mkEq(q[i], ctx.mkInt(e.getKey().get(0))), ctx.mkEq(q[i + 1], ctx.mkInt(e.getKey().get(1))),
+              eventIn(e.getValue(), i)));
+        }
+        if (!cf.freeEvents().isEmpty()) {
+          options.add(ctx.mkAnd(eventIn(cf.freeEvents(), i), ctx.mkEq(q[i + 1], q[i])));
+        }
+        cs.add(or(options));
+      }
+      List<BoolExpr> accepting = new ArrayList<>();
+      for (int s = 0; s < cf.states(); s++) {
+        if (cf.accepting()[s]) {
+          accepting.add(ctx.mkEq(q[n], ctx.mkInt(s)));
+        }
+      }
+      cs.add(or(accepting));
+    }
+
+    private BoolExpr eventIn(java.util.Collection<String> names, int i) {
+      List<BoolExpr> options = new ArrayList<>();
+      for (String name : names) {
+        Integer index = eventIndex.get(name);
+        if (index != null) {
+          options.add(ctx.mkEq(ev[i], ctx.mkInt(index)));
+        }
+      }
+      return or(options);
     }
 
     TimedWord decode(Model model) {

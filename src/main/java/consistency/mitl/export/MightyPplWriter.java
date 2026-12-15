@@ -26,6 +26,8 @@ import consistency.mitl.Specification;
  *       (with strict until/since the witness position must be the adjacent one)</li>
  *   <li>propositions must match {@code [a-z][A-Za-z0-9_]*}, so names get a lower-case first letter</li>
  *   <li>negation only applies to atoms, so everything is fully parenthesised</li>
+ *   <li>a control flow (Petri net) becomes formulas over state bits, see
+ *       {@link consistency.mitl.ControlFlow#formulas()}</li>
  * </ul>
  */
 public final class MightyPplWriter {
@@ -37,17 +39,24 @@ public final class MightyPplWriter {
   private MightyPplWriter(Specification spec) {
     Set<String> used = new HashSet<>();
     for (EventProposition e : spec.alphabet()) {
-      String base = e.name().replaceAll("[^A-Za-z0-9_]", "_");
-      base = base.isEmpty() ? "p" : Character.toLowerCase(base.charAt(0)) + base.substring(1);
-      if (!Character.isLetter(base.charAt(0)) || RESERVED.contains(base)) {
-        base = "p_" + base;
-      }
-      String name = base;
-      for (int i = 2; !used.add(name); i++) {
-        name = base + "_" + i;
-      }
-      names.put(e.name(), name);
+      register(e.name(), used);
     }
+    for (String p : spec.auxiliaryPropositions()) {
+      register(p, used);
+    }
+  }
+
+  private void register(String proposition, Set<String> used) {
+    String base = proposition.replaceAll("[^A-Za-z0-9_]", "_");
+    base = base.isEmpty() ? "p" : Character.toLowerCase(base.charAt(0)) + base.substring(1);
+    if (!Character.isLetter(base.charAt(0)) || RESERVED.contains(base)) {
+      base = "p_" + base;
+    }
+    String name = base;
+    for (int i = 2; !used.add(name); i++) {
+      name = base + "_" + i;
+    }
+    names.put(proposition, name);
   }
 
   /** The whole specification as one MightyPPL formula. */

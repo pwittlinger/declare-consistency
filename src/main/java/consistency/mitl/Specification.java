@@ -10,17 +10,23 @@ import java.util.List;
  *   <li>{@code alphabet}: event propositions; exactly one holds at every position</li>
  *   <li>{@code initial}: formulas that must hold at position 0</li>
  *   <li>{@code invariants}: formulas that must hold at every position (non-strict "always")</li>
+ *   <li>{@code controlFlow}: an automaton the word must follow as well (a process model), or null</li>
  * </ul>
  *
  * The question asked is: is there a non-empty finite timed word satisfying all of them?
  * {@link #toFormula(boolean)} gives the same problem as one plain MITL formula.
  */
-public record Specification(List<EventProposition> alphabet, List<NamedFormula> initial, List<NamedFormula> invariants) {
+public record Specification(List<EventProposition> alphabet, List<NamedFormula> initial, List<NamedFormula> invariants,
+    ControlFlow controlFlow) {
 
   public Specification {
     alphabet = List.copyOf(alphabet);
     initial = List.copyOf(initial);
     invariants = List.copyOf(invariants);
+  }
+
+  public Specification(List<EventProposition> alphabet, List<NamedFormula> initial, List<NamedFormula> invariants) {
+    this(alphabet, initial, invariants, null);
   }
 
   public EventProposition event(String name) {
@@ -35,7 +41,8 @@ public record Specification(List<EventProposition> alphabet, List<NamedFormula> 
   /**
    * The whole problem as one formula, to be evaluated at position 0:
    * {@code init & inv & G inv}, where {@code inv} also contains the "exactly one event" axioms when
-   * {@code withAlphabetAxioms} is set (needed by tools whose positions carry sets of propositions).
+   * {@code withAlphabetAxioms} is set (needed by tools whose positions carry sets of propositions),
+   * and the control flow as formulas over its state bits (see {@link ControlFlow#formulas()}).
    */
   public Formula toFormula(boolean withAlphabetAxioms) {
     List<Formula> inv = new ArrayList<>();
@@ -43,6 +50,9 @@ public record Specification(List<EventProposition> alphabet, List<NamedFormula> 
       inv.addAll(alphabetAxioms());
     }
     invariants.forEach(n -> inv.add(n.formula()));
+    if (controlFlow != null) {
+      controlFlow.formulas().forEach(n -> inv.add(n.formula()));
+    }
     Formula invariant = Formulas.and(inv);
 
     List<Formula> parts = new ArrayList<>();
@@ -50,6 +60,11 @@ public record Specification(List<EventProposition> alphabet, List<NamedFormula> 
     parts.add(invariant);
     parts.add(Formulas.globally(Interval.ALL, invariant));
     return Formulas.and(parts);
+  }
+
+  /** Propositions that are not events: the state bits of the control flow. */
+  public List<String> auxiliaryPropositions() {
+    return controlFlow == null ? List.of() : controlFlow.stateBits();
   }
 
   /** "At least one event" and pairwise "not two events" at the current position. */
